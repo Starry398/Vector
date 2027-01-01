@@ -11,3 +11,18 @@ index f8c9c30f..95d6dfaf 100644
  
  val androidTargetSdkVersion = 37
  val androidMinSdkVersion = 27
+diff --git a/manager/build.gradle.kts b/manager/build.gradle.kts
+index b42d4e70..8ceee702 100644
+--- a/manager/build.gradle.kts
++++ b/manager/build.gradle.kts
+@@ -54,7 +54,9 @@ val injectedPackageName = rootProject.extra["injectedPackageName"] as String
+ val versionHashProvider = rootProject.extra["versionHashProvider"] as Provider<String>
+ 
+ android {
+-    namespace = defaultManagerPackageName
++    // Keep the namespace that the Kotlin sources (BuildConfig/R) import; only the
++    // applicationId and the advertised manager package change for this fork.
++    namespace = "org.matrix.vector.manager"
+ 
+     buildFeatures {
+         compose = true
