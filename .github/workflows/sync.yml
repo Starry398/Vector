@@ -211,7 +211,7 @@ jobs:
             source/Vector-Release/*
             source/Vector-Debug/*
 
-      - name: Publish prerelease
+      - name: Publish release
         working-directory: source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -242,9 +242,8 @@ jobs:
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$tag" \
             --repo "$GH_REPO" \
-            --prerelease \
             --target "${{ github.sha }}" \
-            --title "Vector v${VERSION_NAME} canary ${VERSION_CODE}" \
+            --title "Vector v${VERSION_NAME}（${VERSION_CODE}）" \
             --notes "$notes" \
             zygisk/release/Vector-v*-Release.zip \
             zygisk/release/Vector-v*-Debug.zip
