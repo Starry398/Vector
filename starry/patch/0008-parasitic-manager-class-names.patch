@@ -1,0 +1,31 @@
+diff --git a/zygisk/src/main/kotlin/org/matrix/vector/ParasiticManagerHooker.kt b/zygisk/src/main/kotlin/org/matrix/vector/ParasiticManagerHooker.kt
+index 8c6d16a5..62387573 100644
+--- a/zygisk/src/main/kotlin/org/matrix/vector/ParasiticManagerHooker.kt
++++ b/zygisk/src/main/kotlin/org/matrix/vector/ParasiticManagerHooker.kt
+@@ -135,7 +135,7 @@ object ParasiticManagerHooker {
+         runCatching {
+                 val clazz =
+                     XposedHelpers.findClass(
+-                        BuildConfig.ManagerPackageName + ".Constants",
++                        "org.matrix.vector.manager.Constants",
+                         classLoader,
+                     )
+                 val ok =
+@@ -247,7 +247,7 @@ object ParasiticManagerHooker {
+                                 getManagerPkgInfo(arg.applicationInfo) ?: return@forEachIndexed
+                             pkgInfo.activities
+                                 ?.find {
+-                                    it.name == BuildConfig.ManagerPackageName + ".ui.MainActivity"
++                                    it.name == "org.matrix.vector.manager.ui.MainActivity"
+                                 }
+                                 ?.let {
+                                     it.applicationInfo = pkgInfo.applicationInfo
+@@ -258,7 +258,7 @@ object ParasiticManagerHooker {
+                             arg.component =
+                                 ComponentName(
+                                     arg.component!!.packageName,
+-                                    BuildConfig.ManagerPackageName + ".ui.MainActivity",
++                                    "org.matrix.vector.manager.ui.MainActivity",
+                                 )
+                         }
+                     }
