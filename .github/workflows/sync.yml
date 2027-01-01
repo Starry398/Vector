@@ -243,7 +243,7 @@ jobs:
           gh release create "$tag" \
             --repo "$GH_REPO" \
             --target "${{ github.sha }}" \
-            --title "Vector v${VERSION_NAME}（${VERSION_CODE}）" \
+            --title "Vector v${VERSION_NAME}" \
             --notes "$notes" \
             zygisk/release/Vector-v*-Release.zip \
             zygisk/release/Vector-v*-Debug.zip
