@@ -1,0 +1,65 @@
+diff --git a/daemon/src/main/kotlin/org/matrix/vector/daemon/system/SystemExtensions.kt b/daemon/src/main/kotlin/org/matrix/vector/daemon/system/SystemExtensions.kt
+index b4dd39e5..2f0da38f 100644
+--- a/daemon/src/main/kotlin/org/matrix/vector/daemon/system/SystemExtensions.kt
++++ b/daemon/src/main/kotlin/org/matrix/vector/daemon/system/SystemExtensions.kt
+@@ -290,23 +290,43 @@ fun IActivityManager.broadcastIntentCompat(intent: Intent) {
+   val appThread = SystemContext.appThread
+   runCatching {
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+-          broadcastIntentWithFeature(
+-              appThread,
+-              null,
+-              intent,
+-              null,
+-              null,
+-              0,
+-              null,
+-              null,
+-              null,
+-              null,
+-              null,
+-              -1,
+-              null,
+-              true,
+-              false,
+-              0)
++          try {
++            broadcastIntentWithFeature(
++                appThread,
++                null,
++                intent,
++                null,
++                null,
++                0,
++                null,
++                null,
++                null,
++                null,
++                null,
++                -1,
++                null,
++                true,
++                false,
++                0)
++          } catch (e: NoSuchMethodError) {
++            // HarmonyOS/older Android 12 builds may only expose the 15-arg overload.
++            broadcastIntentWithFeature(
++                appThread,
++                null,
++                intent,
++                null,
++                null,
++                0,
++                null,
++                null,
++                null,
++                null,
++                -1,
++                null,
++                true,
++                false,
++                0)
++          }
+         } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.R) {
+           broadcastIntentWithFeature(
+               appThread, null, intent, null, null, 0, null, null, null, -1, null, true, false, 0)

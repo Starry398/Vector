@@ -1,0 +1,272 @@
+name: Sync
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: "Upstream stable tag (leave empty for latest release)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vector-sync
+  cancel-in-progress: false
+
+env:
+  VECTOR_BUILD_REPOSITORY: ${{ github.repository }}
+  CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
+  CCACHE_NOHASHDIR: "true"
+  CCACHE_HARDLINK: "true"
+  CCACHE_BASEDIR: "${{ github.workspace }}"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Resolve upstream stable tag
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          tag="${{ inputs.source_tag }}"
+          if [ -z "$tag" ]; then
+            tag=$(gh api repos/JingMatrix/Vector/releases/latest --jq '.tag_name')
+          fi
+
+          if ! [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)+$ ]]; then
+            echo "::error::Unexpected upstream stable tag: $tag"
+            exit 1
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "Using upstream tag: $tag (version ${tag#v})"
+
+      - name: Checkout overlay
+        uses: actions/checkout@v7
+        with:
+          path: overlay
+          fetch-depth: 1
+
+      - name: Checkout upstream source
+        uses: actions/checkout@v7
+        with:
+          repository: JingMatrix/Vector
+          ref: ${{ steps.source.outputs.tag }}
+          path: source
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Build metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "VECTOR_BUILD_COMMIT=$(git -C source rev-parse HEAD)" >> "$GITHUB_ENV"
+
+          version_name="${{ steps.source.outputs.version }}"
+          version_code=$(tr -d '[:space:]' < overlay/starry/txt/versioncode.txt)
+
+          if ! [[ "$version_code" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid versionCode counter: $version_code"
+            exit 1
+          fi
+
+          if (( version_code > 2100000000 )); then
+            echo "::error::versionCode exceeds the Android limit"
+            exit 1
+          fi
+
+          echo "STARRY_VERSION_NAME=$version_name" >> "$GITHUB_ENV"
+          echo "STARRY_VERSION_CODE=$version_code" >> "$GITHUB_ENV"
+          echo "EXPECTED_VERSION_NAME=$version_name" >> "$GITHUB_ENV"
+          echo "EXPECTED_VERSION_CODE=$version_code" >> "$GITHUB_ENV"
+          echo "Version: ${version_name}+${version_code}"
+
+      - name: Apply patches
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          patches=( ../overlay/starry/patch/*.patch )
+          if (( ${#patches[@]} == 0 )); then
+            echo "::error::No patches found in starry/patch"
+            exit 1
+          fi
+
+          for patch in "${patches[@]}"; do
+            echo "Checking patch: $(basename "$patch")"
+            if ! git apply --check "$patch"; then
+              echo "::error::Patch cannot be applied: $(basename "$patch")"
+              exit 1
+            fi
+            git apply "$patch"
+            echo "Applied patch: $(basename "$patch")"
+          done
+
+          echo "Applied ${#patches[@]} patch(es)."
+
+      - name: Check translations
+        working-directory: source
+        run: |
+          python3 manager/tools/check_translations.py manager/src/main/res
+          python3 manager/tools/check_translations.py daemon/src/main/res
+
+      - name: Write key
+        working-directory: source
+        shell: bash
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          for name in KEYSTORE KEY_ALIAS STORE_PASSWORD KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing GitHub Actions secret: $name"
+              exit 1
+            fi
+          done
+
+          printf '%s' "$KEYSTORE" | base64 --decode > key.jks
+          {
+            echo "androidStorePassword=$STORE_PASSWORD"
+            echo "androidKeyAlias=$KEY_ALIAS"
+            echo "androidKeyPassword=$KEY_PASSWORD"
+            echo "androidStoreFile=key.jks"
+          } >> gradle.properties
+
+          keytool -list \
+            -keystore key.jks \
+            -storepass "$STORE_PASSWORD" \
+            -alias "$KEY_ALIAS" >/dev/null
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Configure Gradle properties
+        run: |
+          echo 'android.native.buildOutput=verbose' >> ~/.gradle/gradle.properties
+          echo 'org.gradle.parallel=true' >> ~/.gradle/gradle.properties
+          echo 'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8 -XX:+UseParallelGC' >> ~/.gradle/gradle.properties
+
+      - name: Setup ninja
+        uses: seanmiddleditch/gha-setup-ninja@v6
+        with:
+          version: 1.13.2
+
+      - name: Setup ccache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.ccache
+            ${{ github.workspace }}/.ccache
+          key: ${{ runner.os }}-ccache-${{ hashFiles('source/**/build.gradle', 'source/**/CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Remove Android's cmake
+        shell: bash
+        run: rm -rf "$ANDROID_HOME/cmake"
+
+      - name: Build with Gradle
+        working-directory: source
+        run: ./gradlew zipAll
+
+      - name: Prepare artifact
+        id: prepareArtifact
+        if: success()
+        working-directory: source
+        run: |
+          zygiskReleaseName=`ls zygisk/release/Vector-v*-Release.zip | awk -F '(/|.zip)' '{print $3}'` && echo "zygiskReleaseName=$zygiskReleaseName" >> $GITHUB_OUTPUT
+          zygiskDebugName=`ls zygisk/release/Vector-v*-Debug.zip | awk -F '(/|.zip)' '{print $3}'` && echo "zygiskDebugName=$zygiskDebugName" >> $GITHUB_OUTPUT
+          unzip zygisk/release/Vector-v*-Release.zip -d Vector-Release
+          unzip zygisk/release/Vector-v*-Debug.zip -d Vector-Debug
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: Vector-v${{ env.EXPECTED_VERSION_NAME }}-${{ env.EXPECTED_VERSION_CODE }}
+          path: |
+            source/Vector-Release/*
+            source/Vector-Debug/*
+
+      - name: Publish prerelease
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION_NAME: ${{ env.EXPECTED_VERSION_NAME }}
+          VERSION_CODE: ${{ env.EXPECTED_VERSION_CODE }}
+          SOURCE_TAG: ${{ steps.source.outputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OVERLAY_COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          tag="starry-v${VERSION_NAME}-${VERSION_CODE}"
+          notes=$(cat <<EOF
+          **Upstream source:** \`${SOURCE_TAG}\`
+
+          Built from upstream \`${SOURCE_TAG}\` plus \`starry/patch\` by [run ${{ github.run_id }}](${RUN_URL}).
+
+          Overlay commit: [\`${GITHUB_SHA:0:7}\`](${OVERLAY_COMMIT_URL})
+
+          | Build | Use it when |
+          | :-- | :-- |
+          | \`Vector-v${VERSION_NAME}-${VERSION_CODE}-Debug.zip\` | You are chasing a bug. Far more logging. |
+          | \`Vector-v${VERSION_NAME}-${VERSION_CODE}-Release.zip\` | You just want the newest code. |
+          EOF
+          )
+
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" \
+            --repo "$GH_REPO" \
+            --prerelease \
+            --target "${{ github.sha }}" \
+            --title "Vector v${VERSION_NAME} canary ${VERSION_CODE}" \
+            --notes "$notes" \
+            zygisk/release/Vector-v*-Release.zip \
+            zygisk/release/Vector-v*-Debug.zip
+
+      - name: Bump versionCode
+        working-directory: overlay
+        env:
+          NEXT_VERSION_CODE: ${{ env.EXPECTED_VERSION_CODE }}
+        run: |
+          set -euo pipefail
+
+          next=$((NEXT_VERSION_CODE + 1))
+          git checkout -B master
+          printf '%s\n' "$next" > starry/txt/versioncode.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add starry/txt/versioncode.txt
+
+          if git diff --cached --quiet; then
+            echo "::error::versionCode counter did not change"
+            exit 1
+          fi
+
+          git commit -m "chore: bump versionCode to $next"
+          git push origin HEAD:master

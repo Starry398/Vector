@@ -1,0 +1,13 @@
+diff --git a/build.gradle.kts b/build.gradle.kts
+index f8c9c30f..95d6dfaf 100644
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -220,7 +220,7 @@ val versionNameProvider = providers.of(GitLatestTagValueSource::class.java) {}
+ 
+ val injectedPackageName = "com.android.shell"
+ val injectedPackageUid = 2000
+-val defaultManagerPackageName = "org.matrix.vector.manager"
++val defaultManagerPackageName = "org.matrix.vector.manager.starry"
+ 
+ val androidTargetSdkVersion = 37
+ val androidMinSdkVersion = 27
